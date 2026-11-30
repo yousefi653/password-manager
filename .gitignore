@@ -6,3 +6,6 @@ todo.md
 .freebuff
 .env
 algorithm_code/
+private.pem
+public.pem
+keys/
