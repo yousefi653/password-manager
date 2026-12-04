@@ -1,3 +1,4 @@
+import os
 from datetime import datetime
 
 from pydantic import BaseModel, EmailStr
@@ -5,9 +6,21 @@ from sqlalchemy import and_, create_engine, exists, func, or_, select
 from sqlalchemy.engine import URL
 from sqlalchemy.orm import Session, sessionmaker
 
-from migrations.models import Data, User, Vault
 from server.app.core.config import settings
+from server.app.models import Base, Data, User, Vault
 
+if not all([settings.VAULT_OWNER_PASSWORD, settings.VAULT_OWNER_USER, settings.DB_NAME]):
+    raise RuntimeError("Missing database environment variables")
+
+url = URL.create(
+    drivername="postgresql+psycopg",
+    username=settings.VAULT_OWNER_USER,
+    password=settings.VAULT_OWNER_PASSWORD,
+    host="localhost",
+    database=settings.DB_NAME,
+)
+
+engine = create_engine(url)
 
 class SignupUser(BaseModel):
     username: str
