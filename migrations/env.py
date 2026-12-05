@@ -1,8 +1,9 @@
 from logging.config import fileConfig
 
 from alembic import context
+from sqlalchemy import URL, create_engine
 
-from server.app.database.database_service import engine, url
+from migrations.config import migration_settings
 from server.app.models import Base
 
 config = context.config
@@ -14,6 +15,15 @@ if config.config_file_name is not None:
 # SQLAlchemy models metadata
 target_metadata = Base.metadata
 
+# DATABASE URL
+url = URL.create(
+    drivername="postgresql+psycopg",
+    username=migration_settings.VAULT_OWNER_USER,
+    password=migration_settings.VAULT_OWNER_PASSWORD.get_secret_value(),
+    host="localhost",
+    port=5432,
+    database=migration_settings.DB_NAME,
+)
 
 def run_migrations_offline() -> None:
     """Run migrations without an active database connection."""
@@ -32,6 +42,7 @@ def run_migrations_offline() -> None:
 
 def run_migrations_online() -> None:
     """Run migrations using an active database connection."""
+    engine = create_engine(url=url)
 
     with engine.connect() as connection:
         context.configure(

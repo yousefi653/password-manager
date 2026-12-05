@@ -37,7 +37,7 @@ def send_verification_email(recipient: Email, verification_code: str) -> bool:
             smtp.ehlo()
             smtp.starttls(context=ssl.create_default_context())
             smtp.login(
-                user=settings.EMAIL_HOST_USER, password=settings.EMAIL_HOST_PASSWORD
+                user=settings.EMAIL_HOST_USER, password=settings.EMAIL_HOST_PASSWORD.get_secret_value()
             )
             smtp.send_message(msg=msg)
 

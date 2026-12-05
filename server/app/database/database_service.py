@@ -9,18 +9,6 @@ from sqlalchemy.orm import Session, sessionmaker
 from server.app.core.config import settings
 from server.app.models import Base, Data, User, Vault
 
-if not all([settings.VAULT_OWNER_PASSWORD, settings.VAULT_OWNER_USER, settings.DB_NAME]):
-    raise RuntimeError("Missing database environment variables")
-
-url = URL.create(
-    drivername="postgresql+psycopg",
-    username=settings.VAULT_OWNER_USER,
-    password=settings.VAULT_OWNER_PASSWORD,
-    host="localhost",
-    database=settings.DB_NAME,
-)
-
-engine = create_engine(url)
 
 class SignupUser(BaseModel):
     username: str
@@ -48,7 +36,7 @@ class DatabaseService:
     url = URL.create(
         drivername="postgresql+psycopg",
         username=settings.DB_VAULT_APP_USERNAME,
-        password=settings.DB_VAULT_APP_PASSWORD,
+        password=settings.DB_VAULT_APP_PASSWORD.get_secret_value(),
         database=settings.DB_NAME,
         host="localhost",
     )
