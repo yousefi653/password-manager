@@ -1,3 +1,5 @@
+import hashlib
+import secrets
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -10,6 +12,7 @@ from server.app.core.config import settings
 from server.app.database.cache_service import RedisService
 from server.app.database.database_service import (
     LoginUser,
+    RefreshTokenService,
     SignupUser,
     UserService,
 )
@@ -52,7 +55,7 @@ def signup(user_info: SignupUser) -> bool:
         raise
 
 
-def login(user_info: LoginUser) -> tuple[bool, str | None]:
+def login(user_info: LoginUser) -> tuple[bool, dict | None]:
     logger.info("login started")
 
     user = UserService.get_user_data(
@@ -83,18 +86,38 @@ def login(user_info: LoginUser) -> tuple[bool, str | None]:
 
     now = datetime.now(timezone.utc)
 
-    payload = {
+    logger.info(
+        "create refresh-token for user-id: %d on %s",
+        user.id,
+        user_info.client_type or "",
+    )
+
+    refresh_token = secrets.token_urlsafe(32)
+    hash_token = hashlib.sha256(refresh_token.encode("utf-8")).hexdigest()
+
+    access_token_payload = {
         "sub": str(user.id),
         "iat": now,
-        "exp": now + timedelta(minutes=30),
+        "exp": now + timedelta(minutes=15),
     }
 
     access_token = jwt.encode(
-        payload=payload,
+        payload=access_token_payload,
         key=PRIVATE_KEY,
         algorithm="RS256",
     )
 
+    created = RefreshTokenService.create_refresh_token(
+        user_id=user.id,
+        client_type=user_info.client_type or "",
+        hash_token=hash_token,
+        now=now,
+    )
+
+    if not created:
+        logger.warning("refresh token creation failed")
+        return False, None
+
     logger.info("login successful for user_id=%s", user.id)
 
-    return True, access_token
+    return True, {"access_token": access_token, "refresh_token": refresh_token}
