@@ -4,6 +4,7 @@ from typing import Literal
 from pydantic import BaseModel, EmailStr
 from sqlalchemy import and_, create_engine, exists, func, or_, select
 from sqlalchemy.engine import URL
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
 
 from server.app.core.config import settings
@@ -49,6 +50,7 @@ class DatabaseService:
 
     @classmethod
     def get_session(cls) -> Session:
+        logger.debug("database: opening session")
         return cls.SessionLocal()
 
 
@@ -59,19 +61,32 @@ class UserService:
         email: str,
         password_hash: str,
     ) -> int:
+        logger.info("create_user started username=%r email=%s", username, email)
 
-        with DatabaseService.get_session() as session:
-            user = User(
-                username=username,
-                email=email,
-                password_hash=password_hash,
-                is_verified=False,
-            )
+        try:
+            with DatabaseService.get_session() as session:
+                user = User(
+                    username=username,
+                    email=email,
+                    password_hash=password_hash,
+                    is_verified=False,
+                )
 
-            session.add(user)
-            session.commit()
+                session.add(user)
+                session.commit()
 
-            return user.id
+                logger.info(
+                    "user created id=%s username=%r email=%s",
+                    user.id,
+                    username,
+                    email,
+                )
+
+                return user.id
+
+        except SQLAlchemyError:
+            logger.exception("create_user failed username=%r email=%s", username, email)
+            raise
 
     @staticmethod
     def user_exists(email: str | None, username: str | None) -> bool:
@@ -83,11 +98,23 @@ class UserService:
             conditions.append(User.username == username)
 
         if not conditions:
+            logger.debug("user_exists: no lookup conditions provided")
             return False
 
-        with DatabaseService.get_session() as session:
-            stmt = select(exists().where(or_(*conditions)))
-            return bool(session.scalar(statement=stmt))
+        try:
+            with DatabaseService.get_session() as session:
+                stmt = select(exists().where(or_(*conditions)))
+                result = bool(session.scalar(statement=stmt))
+                logger.debug(
+                    "user_exists email=%s username=%s exists=%s",
+                    email,
+                    username,
+                    result,
+                )
+                return result
+        except SQLAlchemyError:
+            logger.exception("user_exists failed email=%s username=%s", email, username)
+            raise
 
     @staticmethod
     def get_user_data(email: str | None, username: str | None) -> UserData | None:
@@ -99,24 +126,41 @@ class UserService:
             conditions.append(User.username == username)
 
         if not conditions:
+            logger.debug("get_user_data: no lookup conditions provided")
             return None
 
-        with DatabaseService.get_session() as session:
-            stmt = select(User).where(or_(*conditions))
-            user = session.scalars(statement=stmt).first()
+        try:
+            with DatabaseService.get_session() as session:
+                stmt = select(User).where(or_(*conditions))
+                user = session.scalars(statement=stmt).first()
 
-            if not user:
-                return None
+                if not user:
+                    logger.debug(
+                        "get_user_data: not found email=%s username=%s",
+                        email,
+                        username,
+                    )
+                    return None
 
-            return UserData(
-                id=user.id,
-                email=user.email,
-                username=user.username,
-                password_hash=user.password_hash,
-                is_verified=user.is_verified,
-                created_at=user.created_at,
-                updated_at=user.updated_at,
-            )
+                logger.debug(
+                    "get_user_data: found id=%s email=%s username=%s",
+                    user.id,
+                    user.email,
+                    user.username,
+                )
+
+                return UserData(
+                    id=user.id,
+                    email=user.email,
+                    username=user.username,
+                    password_hash=user.password_hash,
+                    is_verified=user.is_verified,
+                    created_at=user.created_at,
+                    updated_at=user.updated_at,
+                )
+        except SQLAlchemyError:
+            logger.exception("get_user_data failed email=%s username=%s", email, username)
+            raise
 
 
 class RefreshTokenService:
@@ -124,6 +168,12 @@ class RefreshTokenService:
     def create_refresh_token(
         user_id: int, client_type: str, hash_token: str, now: datetime
     ) -> bool:
+        logger.info(
+            "create_refresh_token started user_id=%s client_type=%s",
+            user_id,
+            client_type,
+        )
+
         with DatabaseService.get_session() as session:
             try:
                 auth_session = AuthSession(
@@ -143,7 +193,19 @@ class RefreshTokenService:
                 session.add(refresh_token)
                 session.commit()
 
+                logger.info(
+                    "refresh token created session_id=%s user_id=%s",
+                    auth_session.id,
+                    user_id,
+                )
+
                 return True
 
-            except Exception as exc:
+            except SQLAlchemyError:
+                session.rollback()
+                logger.exception(
+                    "create_refresh_token failed user_id=%s client_type=%s",
+                    user_id,
+                    client_type,
+                )
                 return False

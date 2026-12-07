@@ -27,10 +27,11 @@ PUBLIC_KEY = Path(BASE_DIR / "keys/public.pem").read_text()
 
 
 def signup(user_info: SignupUser) -> bool:
-    logger.info("signup started")
+    logger.info("signup started username=%r email=%s", user_info.username, user_info.email)
 
     try:
         password_hash = PasswordService.hash_password(password=user_info.password)
+        logger.debug("password hashed for %s", user_info.email)
 
         user_id = UserService.create_user(
             username=user_info.username,
@@ -56,12 +57,16 @@ def signup(user_info: SignupUser) -> bool:
 
 
 def login(user_info: LoginUser) -> tuple[bool, dict | None]:
-    logger.info("login started")
+    logger.info("login started email=%s username=%s", user_info.email, user_info.username)
 
-    user = UserService.get_user_data(
-        email=user_info.email,
-        username=user_info.username,
-    )
+    try:
+        user = UserService.get_user_data(
+            email=user_info.email,
+            username=user_info.username,
+        )
+    except Exception:
+        logger.exception("login failed: user lookup error for %s", user_info.email)
+        raise
 
     if user is None:
         PasswordService.verify_password(
@@ -69,7 +74,7 @@ def login(user_info: LoginUser) -> tuple[bool, dict | None]:
             hashed_pw=settings.DUMMY_HASH,
         )
 
-        logger.warning("login failed: invalid credentials")
+        logger.warning("login failed: invalid credentials email=%s", user_info.email)
         return False, None
 
     verify = PasswordService.verify_password(
@@ -95,17 +100,19 @@ def login(user_info: LoginUser) -> tuple[bool, dict | None]:
     refresh_token = secrets.token_urlsafe(32)
     hash_token = hashlib.sha256(refresh_token.encode("utf-8")).hexdigest()
 
-    access_token_payload = {
-        "sub": str(user.id),
-        "iat": now,
-        "exp": now + timedelta(minutes=15),
-    }
-
-    access_token = jwt.encode(
-        payload=access_token_payload,
-        key=PRIVATE_KEY,
-        algorithm="RS256",
-    )
+    try:
+        access_token = jwt.encode(
+            payload={
+                "sub": str(user.id),
+                "iat": now,
+                "exp": now + timedelta(minutes=15),
+            },
+            key=PRIVATE_KEY,
+            algorithm="RS256",
+        )
+    except Exception:
+        logger.exception("access token generation failed user_id=%s", user.id)
+        raise
 
     created = RefreshTokenService.create_refresh_token(
         user_id=user.id,
@@ -115,7 +122,7 @@ def login(user_info: LoginUser) -> tuple[bool, dict | None]:
     )
 
     if not created:
-        logger.warning("refresh token creation failed")
+        logger.warning("refresh token creation failed user_id=%s", user.id)
         return False, None
 
     logger.info("login successful for user_id=%s", user.id)
