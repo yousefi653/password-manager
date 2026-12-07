@@ -153,3 +153,36 @@ def access_token_validation(access_token: str) -> dict | bool:
         )
     except jwt.exceptions.DecodeError:
         return False
+
+
+def refresh_token_rotation(old_token: str) -> tuple[bool, dict | None]:
+
+    new_refresh_token = secrets.token_urlsafe(32)
+    old_hash_token = hashlib.sha256(old_token.encode("utf-8")).hexdigest()
+    new_hash_token = hashlib.sha256(new_refresh_token.encode("utf-8")).hexdigest()
+    now = datetime.now(timezone.utc)
+
+    result, user_id = RefreshTokenService.refresh_token_rotation(
+        old_hash_token=old_hash_token,
+        new_hash_token=new_hash_token,
+        now=now,
+    )
+    
+    if not result:
+        return False, None
+
+    try:
+        access_token = jwt.encode(
+            payload={
+                "sub": str(user_id),
+                "iat": now,
+                "exp": now + timedelta(minutes=15),
+            },
+            key=PRIVATE_KEY,
+            algorithm="RS256",
+        )
+    except Exception:
+        logger.exception("access token generation failed user_id=%s", user_id)
+        return False, None
+
+    return True, {"access_token": access_token, "refresh_token": new_refresh_token}

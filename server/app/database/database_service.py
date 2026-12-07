@@ -2,7 +2,7 @@ from datetime import datetime, timedelta
 from typing import Literal
 
 from pydantic import BaseModel, EmailStr
-from sqlalchemy import and_, create_engine, exists, func, or_, select
+from sqlalchemy import and_, create_engine, exists, func, or_, select, update
 from sqlalchemy.engine import URL
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, joinedload, selectinload, sessionmaker
@@ -265,3 +265,94 @@ class RefreshTokenService:
                     user_id,
                 )
                 return False
+
+    @staticmethod
+    def refresh_token_rotation(
+        old_hash_token: str,
+        new_hash_token: str,
+        now: datetime,
+    ) -> tuple[bool, int | None]:
+
+        with DatabaseService.get_session() as session:
+            try:
+                stmt = (
+                    select(RefreshToken)
+                    .where(RefreshToken.hash_token == old_hash_token)
+                    .with_for_update()
+                )
+
+                old_token = session.scalars(stmt).one_or_none()
+
+                if old_token is None:
+                    logger.info("Refresh token not found")
+                    return False, None
+
+                stmt = (
+                    select(AuthSession)
+                    .where(AuthSession.id == old_token.session_id)
+                    .with_for_update()
+                )
+
+                auth_session = session.scalars(stmt).one_or_none()
+
+                if auth_session is None:
+                    return False, None
+
+                if old_token.used_at is not None or old_token.replaced_by is not None:
+                    logger.warning(
+                        "Refresh token reuse detected user_id=%s",
+                        auth_session.user_id,
+                    )
+
+                    auth_session.revoked_at = auth_session.revoked_at or now
+
+                    session.execute(
+                        update(RefreshToken)
+                        .where(RefreshToken.session_id == auth_session.id)
+                        .values(
+                            revoked_at=func.coalesce(
+                                RefreshToken.revoked_at,
+                                now,
+                            )
+                        ),
+                        execution_options={"synchronize_session": False},
+                    )
+
+                    session.commit()
+                    return False, None
+
+                if (
+                    old_token.revoked_at is not None
+                    or auth_session.revoked_at is not None
+                ):
+                    return False, None
+
+                if now >= old_token.expires_at or now >= auth_session.expires_at:
+                    return False, None
+
+                new_token = RefreshToken(
+                    session_id=auth_session.id,
+                    hash_token=new_hash_token,
+                    expires_at=min(
+                        now + timedelta(weeks=2),
+                        auth_session.expires_at,
+                    ),
+                )
+
+                session.add(new_token)
+                session.flush()
+
+                old_token.revoked_at = now
+                old_token.used_at = now
+                old_token.replaced_by = new_token.id
+
+                session.commit()
+
+                return True, auth_session.user_id
+
+            except SQLAlchemyError:
+                session.rollback()
+
+                logger.exception("Refresh token rotation failed")
+
+                return False, None
