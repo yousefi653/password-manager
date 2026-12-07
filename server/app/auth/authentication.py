@@ -27,7 +27,9 @@ PUBLIC_KEY = Path(BASE_DIR / "keys/public.pem").read_text()
 
 
 def signup(user_info: SignupUser) -> bool:
-    logger.info("signup started username=%r email=%s", user_info.username, user_info.email)
+    logger.info(
+        "signup started username=%r email=%s", user_info.username, user_info.email
+    )
 
     try:
         password_hash = PasswordService.hash_password(password=user_info.password)
@@ -57,7 +59,9 @@ def signup(user_info: SignupUser) -> bool:
 
 
 def login(user_info: LoginUser) -> tuple[bool, dict | None]:
-    logger.info("login started email=%s username=%s", user_info.email, user_info.username)
+    logger.info(
+        "login started email=%s username=%s", user_info.email, user_info.username
+    )
 
     try:
         user = UserService.get_user_data(
@@ -128,3 +132,15 @@ def login(user_info: LoginUser) -> tuple[bool, dict | None]:
     logger.info("login successful for user_id=%s", user.id)
 
     return True, {"access_token": access_token, "refresh_token": refresh_token}
+
+
+def logout(refresh_token: str, user_id: int) -> bool:
+    hash_token = hashlib.sha256(refresh_token.encode("utf-8")).hexdigest()
+
+    now = datetime.now(timezone.utc)
+
+    return RefreshTokenService.revoke_refresh_token(
+        hash_token=hash_token,
+        user_id=user_id,
+        now=now,
+    )

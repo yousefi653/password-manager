@@ -5,7 +5,7 @@ from pydantic import BaseModel, EmailStr
 from sqlalchemy import and_, create_engine, exists, func, or_, select
 from sqlalchemy.engine import URL
 from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.orm import Session, joinedload, selectinload, sessionmaker
 
 from server.app.core.config import settings
 from server.app.models import AuthSession, Base, Data, RefreshToken, User, Vault
@@ -159,7 +159,9 @@ class UserService:
                     updated_at=user.updated_at,
                 )
         except SQLAlchemyError:
-            logger.exception("get_user_data failed email=%s username=%s", email, username)
+            logger.exception(
+                "get_user_data failed email=%s username=%s", email, username
+            )
             raise
 
 
@@ -207,5 +209,59 @@ class RefreshTokenService:
                     "create_refresh_token failed user_id=%s client_type=%s",
                     user_id,
                     client_type,
+                )
+                return False
+
+    @staticmethod
+    def revoke_refresh_token(
+        hash_token: str,
+        user_id: int,
+        now: datetime,
+    ) -> bool:
+
+        with DatabaseService.get_session() as session:
+            try:
+                logger.info("Searching for refresh token")
+
+                stmt = (
+                    select(RefreshToken)
+                    .options(
+                        joinedload(RefreshToken.session).selectinload(
+                            AuthSession.refresh_tokens
+                        )
+                    )
+                    .where(RefreshToken.hash_token == hash_token)
+                )
+
+                refresh_token = session.scalars(stmt).one_or_none()
+
+                if refresh_token is None:
+                    logger.info("Refresh token not found")
+                    return False
+
+                auth_session = refresh_token.session
+
+                if auth_session.user_id != user_id:
+                    logger.warning(
+                        "Session does not belong to user_id: %d",
+                        user_id,
+                    )
+                    return False
+
+                if auth_session.revoked_at is None:
+                    auth_session.revoked_at = now
+
+                for token in auth_session.refresh_tokens:
+                    if token.revoked_at is None:
+                        token.revoked_at = now
+
+                session.commit()
+                return True
+
+            except SQLAlchemyError:
+                session.rollback()
+                logger.exception(
+                    "Failed to revoke session for user_id: %d",
+                    user_id,
                 )
                 return False
