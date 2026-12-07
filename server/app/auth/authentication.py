@@ -144,3 +144,12 @@ def logout(refresh_token: str, user_id: int) -> bool:
         user_id=user_id,
         now=now,
     )
+
+
+def access_token_validation(access_token: str) -> dict | bool:
+    try:
+        return jwt.decode(
+            jwt=access_token, algorithms="RS256", key=PRIVATE_KEY, verify=True
+        )
+    except jwt.exceptions.DecodeError:
+        return False
